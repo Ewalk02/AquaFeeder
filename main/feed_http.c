@@ -10,6 +10,8 @@
 #include "feeder_amount.h"
 #include "feed_scheduler.h"
 #include "stepper_motor.h"
+#include "thingspeak_store.h"
+#include "thingspeak_upload.h"
 
 static const char *TAG = "feed_http";
 
@@ -75,17 +77,24 @@ static esp_err_t handle_status(httpd_req_t *req)
     const bool clock_ready = aquafeeder_time_is_ready();
     const bool feeding = feed_scheduler_is_feeding();
 
-    char json[512];
+    bool ts_enabled = false;
+    bool ts_configured = false;
+    char ts_status[THINGSPEAK_STATUS_MAX] = "idle";
+    thingspeak_upload_get_status(&ts_enabled, &ts_configured, ts_status, sizeof(ts_status));
+
+    char json[640];
     snprintf(json, sizeof(json),
              "{\"state\":\"%s\",\"clock_ready\":%s,\"schedule_enabled\":%s,\"amount_seconds\":%.1f,"
              "\"times_per_day\":%u,\"next_feed_epoch\":%lld,\"feeding\":%s,"
              "\"feed_seconds\":%.1f,\"feed_elapsed_ms\":%u,\"feed_duration_ms\":%u,"
-             "\"feed_steps\":%u,\"feed_reason\":\"%s\"}",
+             "\"feed_steps\":%u,\"feed_reason\":\"%s\","
+             "\"thingspeak_enabled\":%s,\"thingspeak_configured\":%s,\"thingspeak_status\":\"%s\"}",
              feeding ? "feeding" : "idle", clock_ready ? "true" : "false", schedule.enabled ? "true" : "false",
              (double)feeder_amount_tenths_to_seconds(schedule.amount_tenths), (unsigned)schedule.times_per_day,
              (long long)next_feed_epoch, feeding ? "true" : "false",
              (double)feeder_amount_tenths_to_seconds(activity.amount_tenths), (unsigned)activity.elapsed_ms,
-             (unsigned)activity.duration_ms, (unsigned)activity.step_count, activity.reason);
+             (unsigned)activity.duration_ms, (unsigned)activity.step_count, activity.reason,
+             ts_enabled ? "true" : "false", ts_configured ? "true" : "false", ts_status);
 
     if (!clock_ready) {
         return send_json(req, 503, json);
@@ -133,7 +142,7 @@ static esp_err_t handle_feed(httpd_req_t *req)
 
 static esp_err_t handle_schedule(httpd_req_t *req)
 {
-    char body[512];
+    char body[640];
     if (!read_body(req, body, sizeof(body))) {
         return send_json(req, 503, "{\"error\":\"bad request\"}");
     }
@@ -155,6 +164,8 @@ static esp_err_t handle_schedule(httpd_req_t *req)
     const cJSON *amount = cJSON_GetObjectItem(root, "amount_seconds");
     const cJSON *timezone = cJSON_GetObjectItem(root, "timezone");
     const cJSON *aquapilot_host = cJSON_GetObjectItem(root, "aquapilot_host");
+    const cJSON *ts_enabled = cJSON_GetObjectItem(root, "thingspeak_enabled");
+    const cJSON *ts_api_key = cJSON_GetObjectItem(root, "thingspeak_api_key");
 
     if (cJSON_IsBool(enabled)) {
         schedule.enabled = cJSON_IsTrue(enabled);
@@ -187,6 +198,20 @@ static esp_err_t handle_schedule(httpd_req_t *req)
         strncpy(schedule.aquapilot_host, aquapilot_host->valuestring, sizeof(schedule.aquapilot_host) - 1);
     }
 
+    /* Only update ThingSpeak config when AquaPilot includes the fields. */
+    const bool have_ts_fields = cJSON_IsBool(ts_enabled);
+    thingspeak_config_t ts_config = {0};
+    if (have_ts_fields) {
+        ts_config.enabled = cJSON_IsTrue(ts_enabled);
+        if (cJSON_IsString(ts_api_key) && ts_api_key->valuestring != NULL) {
+            strncpy(ts_config.api_key, ts_api_key->valuestring, THINGSPEAK_API_KEY_MAX);
+            ts_config.api_key[THINGSPEAK_API_KEY_MAX] = '\0';
+        }
+        if (!ts_config.enabled) {
+            ts_config.api_key[0] = '\0';
+        }
+    }
+
     cJSON_Delete(root);
 
     if (!validate_schedule(&schedule)) {
@@ -195,6 +220,10 @@ static esp_err_t handle_schedule(httpd_req_t *req)
 
     if (feed_scheduler_apply(&schedule) != ESP_OK) {
         return send_json(req, 503, "{\"error\":\"save failed\"}");
+    }
+
+    if (have_ts_fields && thingspeak_store_save(&ts_config) != ESP_OK) {
+        return send_json(req, 503, "{\"error\":\"thingspeak save failed\"}");
     }
 
     return send_json(req, 200, "{\"ok\":true}");

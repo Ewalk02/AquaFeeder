@@ -5,6 +5,8 @@
 #include "feed_scheduler.h"
 #include "nvs_flash.h"
 #include "stepper_motor.h"
+#include "thingspeak_store.h"
+#include "thingspeak_upload.h"
 #include "wifi_setup.h"
 
 static const char *TAG = "aquafeeder";
@@ -21,6 +23,8 @@ void app_main(void)
     ESP_LOGI(TAG, "AquaFeeder starting");
 
     ESP_ERROR_CHECK(feed_schedule_store_init());
+    ESP_ERROR_CHECK(thingspeak_store_init());
+    ESP_ERROR_CHECK(thingspeak_upload_init());
     ESP_ERROR_CHECK(stepper_motor_init());
     ESP_ERROR_CHECK(wifi_setup_init());
     aquafeeder_time_init();

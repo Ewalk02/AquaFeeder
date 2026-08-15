@@ -14,6 +14,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "stepper_motor.h"
+#include "thingspeak_upload.h"
 
 static const char *TAG = "scheduler";
 
@@ -178,6 +179,7 @@ static void run_feed(uint16_t amount_tenths, const char *reason, int slot, int y
     stepper_feed_progress_t progress = {0};
     stepper_get_feed_progress(&progress);
     feeder_notify_feed_complete(amount_tenths, progress.step_count, reason);
+    thingspeak_upload_feed_duration(amount_tenths);
 
     ESP_LOGI(TAG, "%s complete", reason);
 }

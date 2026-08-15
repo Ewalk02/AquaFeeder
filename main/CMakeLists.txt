@@ -10,6 +10,8 @@ idf_component_register(
         "feeder_amount.c"
         "feed_http.c"
         "feeder_notify.c"
+        "thingspeak_store.c"
+        "thingspeak_upload.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -22,4 +24,6 @@ idf_component_register(
         esp_timer
         json
         driver
+        mbedtls
+        esp-tls
 )
